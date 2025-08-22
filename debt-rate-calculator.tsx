@@ -25,6 +25,7 @@ const DebtRateCalculator = () => {
     gracePeriod: "",
     interestType: "simple", // simple or compound
     loanStartDate: "", // 新增借款開始日期
+    loanEndDate: "", // 新增到期日期
   })
 
   const [rateResult, setRateResult] = useState(null)
@@ -78,6 +79,17 @@ const DebtRateCalculator = () => {
     }
   }, [rateForm])
 
+  // 自動計算期數功能
+  useEffect(() => {
+    if (rateForm.loanStartDate && rateForm.loanEndDate && !rateForm.totalPeriods) {
+      // 只在期數欄位為空時自動填入計算結果
+      const calculatedPeriods = calculatePeriodsBetweenDates(rateForm.loanStartDate, rateForm.loanEndDate)
+      if (calculatedPeriods > 0) {
+        handleFormChange("totalPeriods", calculatedPeriods.toString())
+      }
+    }
+  }, [rateForm.loanStartDate, rateForm.loanEndDate])
+
   // 增強的APR計算功能
   const calculateAPR = () => {
     const loanAmount = Number.parseFloat(rateForm.loanAmount) || 0
@@ -101,9 +113,9 @@ const DebtRateCalculator = () => {
     const years = totalPeriods / periodsPerYear
 
     // 記錄計算步驟
-    calculationSteps.push(`1. 基本資訊：借款金額 ${loanAmount} 元，實拿金額 ${actualReceived} 元`)
+    calculationSteps.push(`1. 基本資訊：借款金額 ${loanAmount.toLocaleString()} 元，實拿金額 ${actualReceived.toLocaleString()} 元`)
     calculationSteps.push(
-      `2. 還款頻率：${frequencyLabels[rateForm.paymentFrequency]}，每期還款 ${paymentAmount} 元，共 ${totalPeriods} 期`,
+      `2. 還款設定：${frequencyLabels[rateForm.paymentFrequency]}，每期還款 ${paymentAmount.toLocaleString()} 元，共 ${totalPeriods} 期`,
     )
 
     switch (rateForm.paymentType) {
@@ -111,55 +123,66 @@ const DebtRateCalculator = () => {
         totalPayment = paymentAmount * totalPeriods
         totalInterest = totalPayment - loanAmount // 修正：總利息 = 總還款 - 借款總金額
         calculationSteps.push(
-          `3. 本息攤還計算：每期還款 ${paymentAmount} × 總期數 ${totalPeriods} = 總還款 ${totalPayment} 元`,
+          `3. 本息攤還計算：每期還款 ${paymentAmount.toLocaleString()} × 總期數 ${totalPeriods} = 總還款 ${totalPayment.toLocaleString()} 元`,
         )
-        calculationSteps.push(`4. 總利息 = 總還款 ${totalPayment} - 借款總金額 ${loanAmount} = ${totalInterest} 元`)
+        calculationSteps.push(`4. 總利息 = 總還款 ${totalPayment.toLocaleString()} - 借款總金額 ${loanAmount.toLocaleString()} = ${totalInterest.toLocaleString()} 元`)
         break
       case "interest_only":
         totalPayment = paymentAmount * totalPeriods + actualReceived // 修正：總還款包含本金
         totalInterest = paymentAmount * totalPeriods // 只還利息的部分
         calculationSteps.push(
-          `3. 只還利息計算：每期利息 ${paymentAmount} × 總期數 ${totalPeriods} = 總利息 ${totalInterest} 元`,
+          `3. 只還利息計算：每期利息 ${paymentAmount.toLocaleString()} × 總期數 ${totalPeriods} = 總利息 ${totalInterest.toLocaleString()} 元`,
         )
-        calculationSteps.push(`4. 總還款 = 總利息 ${totalInterest} + 借款總金額 ${loanAmount} = ${totalPayment} 元`)
+        calculationSteps.push(`4. 總還款 = 總利息 ${totalInterest.toLocaleString()} + 借款總金額 ${loanAmount.toLocaleString()} = ${totalPayment.toLocaleString()} 元`)
         break
       case "principal_only":
         totalPayment = paymentAmount * totalPeriods
         totalInterest = totalPayment - loanAmount // 修正：總利息 = 總還款 - 借款總金額
         calculationSteps.push(
-          `3. 只還本金計算：每期還款 ${paymentAmount} × 總期數 ${totalPeriods} = 總還款 ${totalPayment} 元`,
+          `3. 只還本金計算：每期還款 ${paymentAmount.toLocaleString()} × 總期數 ${totalPeriods} = 總還款 ${totalPayment.toLocaleString()} 元`,
         )
-        calculationSteps.push(`4. 總利息 = 總還款 ${totalPayment} - 借款總金額 ${loanAmount} = ${totalInterest} 元`)
+        calculationSteps.push(`4. 總利息 = 總還款 ${totalPayment.toLocaleString()} - 借款總金額 ${loanAmount.toLocaleString()} = ${totalInterest.toLocaleString()} 元`)
         break
     }
 
     // 計算總費用（借款總金額 - 實際收到金額）
     const totalFees = loanAmount - actualReceived
-    calculationSteps.push(`5. 總費用 = 借款總金額 ${loanAmount} - 實際收到金額 ${actualReceived} = ${totalFees} 元`)
+    calculationSteps.push(`5. 總費用 = 借款總金額 ${loanAmount.toLocaleString()} - 實際收到金額 ${actualReceived.toLocaleString()} = ${totalFees.toLocaleString()} 元`)
 
     // 如果有寬限期，額外計算
     if (rateForm.hasGracePeriod && gracePeriod > 0) {
       const regularPeriods = totalPeriods - gracePeriod
-      const gracePeriodInterest = paymentAmount * gracePeriod
-      const regularPayment =
-        rateForm.paymentType === "principal_interest"
-          ? paymentAmount * regularPeriods
-          : loanAmount + paymentAmount * regularPeriods
-
+      
+      // 修正：寬限期內只還利息，不還本金
+      let gracePeriodInterest = 0
+      if (rateForm.paymentType === "principal_interest") {
+        // 本息攤還：寬限期內只還利息部分
+        const monthlyInterestRate = (paymentAmount * totalPeriods - loanAmount) / (loanAmount * totalPeriods)
+        gracePeriodInterest = loanAmount * monthlyInterestRate * gracePeriod
+      } else if (rateForm.paymentType === "interest_only") {
+        // 只還利息：寬限期內就是每期利息
+        gracePeriodInterest = paymentAmount * gracePeriod
+      } else {
+        // 只還本金：寬限期內不還款
+        gracePeriodInterest = 0
+      }
+      
+      const regularPayment = paymentAmount * regularPeriods
       totalPayment = gracePeriodInterest + regularPayment
       totalInterest = totalPayment - loanAmount // 重新計算總利息
-      calculationSteps.push(`6. 寬限期計算：寬限期 ${gracePeriod} 期，只付利息 ${gracePeriodInterest} 元`)
-      calculationSteps.push(`7. 正常還款期 ${regularPeriods} 期，還款金額 ${regularPayment} 元`)
+      
+      calculationSteps.push(`6. 寬限期計算：寬限期 ${gracePeriod} 期，還息不還本，利息支出 ${gracePeriodInterest.toFixed(0)} 元`)
+      calculationSteps.push(`7. 正常還款期 ${regularPeriods} 期，還款金額 ${regularPayment.toLocaleString()} 元`)
       calculationSteps.push(
-        `8. 總還款 = 寬限期利息 + 正常還款 = ${gracePeriodInterest} + ${regularPayment} = ${totalPayment} 元`,
+        `8. 總還款 = 寬限期利息 + 正常還款 = ${gracePeriodInterest.toFixed(0)} + ${regularPayment.toLocaleString()} = ${totalPayment.toLocaleString()} 元`,
       )
-      calculationSteps.push(`9. 總利息 = 總還款 ${totalPayment} - 借款總金額 ${loanAmount} = ${totalInterest} 元`)
+      calculationSteps.push(`9. 總利息 = 總還款 ${totalPayment.toLocaleString()} - 借款總金額 ${loanAmount.toLocaleString()} = ${totalInterest.toLocaleString()} 元`)
     }
 
     // 計算總成本（總利息 + 總費用）
     const totalCost = totalInterest + totalFees
     const nextStep = rateForm.hasGracePeriod && gracePeriod > 0 ? 10 : 6
-    calculationSteps.push(`${nextStep}. 總成本 = 總利息 ${totalInterest} + 總費用 ${totalFees} = ${totalCost} 元`)
+    calculationSteps.push(`${nextStep}. 總成本 = 總利息 ${totalInterest.toLocaleString()} + 總費用 ${totalFees.toLocaleString()} = ${totalCost.toLocaleString()} 元`)
 
     // 計算年化利率
     const averageAnnualCost = totalCost / years
@@ -168,10 +191,10 @@ const DebtRateCalculator = () => {
       `${nextStep + 1}. 還款年期 = 總期數 ${totalPeriods} ÷ 年頻率 ${periodsPerYear} = ${years.toFixed(2)} 年`,
     )
     calculationSteps.push(
-      `${nextStep + 2}. 平均年成本 = 總成本 ${totalCost} ÷ 還款年期 ${years.toFixed(2)} = ${averageAnnualCost.toFixed(2)} 元/年`,
+      `${nextStep + 2}. 平均年成本 = 總成本 ${totalCost.toLocaleString()} ÷ 還款年期 ${years.toFixed(2)} = ${averageAnnualCost.toFixed(2)} 元/年`,
     )
     calculationSteps.push(
-      `${nextStep + 3}. APR = (平均年成本 ${averageAnnualCost.toFixed(2)} ÷ 實拿金額 ${actualReceived}) × 100% = ${apr.toFixed(2)}%`,
+      `${nextStep + 3}. APR = (平均年成本 ${averageAnnualCost.toFixed(2)} ÷ 實拿金額 ${actualReceived.toLocaleString()}) × 100% = ${apr.toFixed(2)}%`,
     )
 
     // 單利與複利計算
@@ -182,14 +205,14 @@ const DebtRateCalculator = () => {
       // 單利：本利和 = 本金 + (本金 × 利率) × 期間
       simpleInterestRate = (totalCost / actualReceived / years) * 100 // 修正：使用總成本
       calculationSteps.push(
-        `${nextStep + 4}. 單利年利率 = (總成本 ${totalCost} ÷ 實拿金額 ${actualReceived} ÷ 年期 ${years.toFixed(2)}) × 100% = ${simpleInterestRate.toFixed(2)}%`,
+        `${nextStep + 4}. 單利年利率 = (總成本 ${totalCost.toLocaleString()} ÷ 實拿金額 ${actualReceived.toLocaleString()} ÷ 年期 ${years.toFixed(2)}) × 100% = ${simpleInterestRate.toFixed(2)}%`,
       )
     } else {
       // 複利：本利和 = 本金 × (1 + 年利率) ^ 期間
       if (years > 0) {
         compoundInterestRate = (Math.pow((totalPayment + totalFees) / actualReceived, 1 / years) - 1) * 100 // 修正：包含總費用
         calculationSteps.push(
-          `${nextStep + 4}. 複利年利率 = (((總還款 ${totalPayment} + 總費用 ${totalFees}) ÷ 實拿金額 ${actualReceived})^(1/${years.toFixed(2)}) - 1) × 100% = ${compoundInterestRate.toFixed(2)}%`,
+          `${nextStep + 4}. 複利年利率 = (((總還款 ${totalPayment.toLocaleString()} + 總費用 ${totalFees.toLocaleString()}) ÷ 實拿金額 ${actualReceived.toLocaleString()})^(1/${years.toFixed(2)}) - 1) × 100% = ${compoundInterestRate.toFixed(2)}%`,
         )
       }
     }
@@ -345,15 +368,13 @@ const DebtRateCalculator = () => {
     }
   }
 
-  // 計算從借款日期到今天的期數
-  const calculatePeriodsFromStartDate = () => {
-    if (!rateForm.loanStartDate) return
-
-    const startDate = new Date(rateForm.loanStartDate)
-    const today = new Date()
-
-    // 計算相差的毫秒數
-    const diffTime = Math.abs(today - startDate)
+  // 計算兩個日期之間的期數
+  const calculatePeriodsBetweenDates = (startDateStr, endDateStr) => {
+    if (!startDateStr || !endDateStr) return 0
+    
+    const startDate = new Date(startDateStr)
+    const endDate = new Date(endDateStr)
+    const diffTime = Math.abs(endDate - startDate)
 
     // 根據還款頻率計算期數
     let periods = 0
@@ -369,15 +390,31 @@ const DebtRateCalculator = () => {
         break
       case "monthly":
         // 計算月份差
-        periods = (today.getFullYear() - startDate.getFullYear()) * 12 + today.getMonth() - startDate.getMonth()
+        periods = (endDate.getFullYear() - startDate.getFullYear()) * 12 + endDate.getMonth() - startDate.getMonth()
         break
       case "yearly":
-        periods = today.getFullYear() - startDate.getFullYear()
+        periods = endDate.getFullYear() - startDate.getFullYear()
         break
     }
+    
+    return periods
+  }
 
-    // 更新表單
-    handleFormChange("totalPeriods", periods.toString())
+  // 計算從借款日期到今天的期數
+  const calculatePeriodsFromStartDate = () => {
+    if (!rateForm.loanStartDate) return
+
+    const today = new Date()
+    const todayString = today.toISOString().split('T')[0] // 格式化為 YYYY-MM-DD
+    
+    // 自動填入今日日期到到期日期欄位
+    handleFormChange("loanEndDate", todayString)
+    
+    // 計算期數並自動填入
+    const calculatedPeriods = calculatePeriodsBetweenDates(rateForm.loanStartDate, todayString)
+    if (calculatedPeriods > 0) {
+      handleFormChange("totalPeriods", calculatedPeriods.toString())
+    }
   }
 
   return (
@@ -390,10 +427,10 @@ const DebtRateCalculator = () => {
               <DollarSign className="w-8 h-8 text-blue-600 mr-3" />
               <h1 className="text-3xl md:text-4xl font-bold text-gray-800">債務利率計算機</h1>
             </div>
-            <p className="text-gray-600 text-lg">專業財務諮詢工具 • 社工專用版本</p>
+            <p className="text-gray-600 text-lg">專業財務諮詢工具</p>
             <div className="flex items-center justify-center mt-2 text-sm text-gray-500">
               <Users className="w-4 h-4 mr-1" />
-              為社會工作者量身打造的債務評估工具
+              專業的債務評估與利率計算工具
             </div>
           </div>
 
@@ -446,7 +483,7 @@ const DebtRateCalculator = () => {
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <Label htmlFor="loanAmount" className="flex items-center">
-                        借款總金額
+                        借款總金額 <span className="text-red-500 ml-1">*</span>
                         <Tooltip>
                           <TooltipTrigger>
                             <HelpCircle className="w-4 h-4 ml-1 text-blue-500" />
@@ -469,7 +506,7 @@ const DebtRateCalculator = () => {
 
                     <div>
                       <Label htmlFor="actualReceived" className="flex items-center">
-                        實際收到金額
+                        實際收到金額 <span className="text-red-500 ml-1">*</span>
                         <Tooltip>
                           <TooltipTrigger>
                             <HelpCircle className="w-4 h-4 ml-1 text-blue-500" />
@@ -586,70 +623,76 @@ const DebtRateCalculator = () => {
                   )}
 
                   <div>
-                    <Label htmlFor="totalPeriods" className="flex items-center">
-                      總期數
-                      <Tooltip>
-                        <TooltipTrigger>
-                          <HelpCircle className="w-4 h-4 ml-1 text-blue-500" />
-                        </TooltipTrigger>
-                        <TooltipContent>
-                          <p>如不確定期數，可使用下方的期數計算器</p>
-                          <p className="text-xs mt-1">💝 別擔心！系統會協助您計算正確的期數</p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </Label>
-
                     {/* 期數計算器 */}
-                    <div className="mt-2 p-3 bg-blue-50 rounded-lg border border-blue-200">
+                    <div className="p-3 bg-blue-50 rounded-lg border border-blue-200">
                       <div className="text-sm font-medium text-blue-800 mb-2">期數計算器</div>
-                      <div className="flex gap-2">
-                        <Input
-                          type="date"
-                          value={rateForm.loanStartDate}
-                          onChange={(e) => handleFormChange("loanStartDate", e.target.value)}
-                          className="flex-1"
-                          placeholder="借款開始日期"
-                        />
-                        <Button onClick={calculatePeriodsFromStartDate} variant="outline" size="sm">
-                          計算期數
-                        </Button>
+                      <div className="space-y-3">
+                        <div className="space-y-2">
+                          <Label className="text-xs font-medium text-blue-700">借款開始日期</Label>
+                          <div className="flex gap-2">
+                            <Input
+                              type="date"
+                              value={rateForm.loanStartDate}
+                              onChange={(e) => handleFormChange("loanStartDate", e.target.value)}
+                              className="flex-1"
+                              placeholder="選擇借款開始日期"
+                            />
+                            <Button onClick={calculatePeriodsFromStartDate} variant="outline" size="sm">
+                              計算到今日
+                            </Button>
+                          </div>
+                        </div>
+                        <div className="space-y-2">
+                          <Label className="text-xs font-medium text-blue-700">到期日期</Label>
+                          <Input
+                            type="date"
+                            value={rateForm.loanEndDate}
+                            onChange={(e) => handleFormChange("loanEndDate", e.target.value)}
+                            className="flex-1"
+                            placeholder="選擇到期日期"
+                          />
+                        </div>
+                        {rateForm.loanStartDate && rateForm.loanEndDate && (
+                          <div className="p-2 bg-white rounded border text-sm">
+                            <div className="flex items-center justify-between">
+                              <span className="text-blue-700 font-medium">繳納期數：</span>
+                              <span className="text-xs text-gray-500">可手動調整</span>
+                            </div>
+                            <div className="mt-2 flex items-center gap-2">
+                              <Input
+                                type="number"
+                                min="0"
+                                value={rateForm.totalPeriods}
+                                onChange={(e) => handleFormChange("totalPeriods", e.target.value)}
+                                className="flex-1"
+                                placeholder="期數"
+                              />
+                              <span className="text-sm text-gray-600">期</span>
+                            </div>
+                          </div>
+                        )}
                       </div>
                       <p className="text-xs text-blue-600 mt-1">
-                        💡 輸入借款開始日期，系統將自動計算到今天的期數（單位：
+                        💡 輸入借款開始日期和到期日期，系統將自動計算期數（單位：
                         {frequencyLabels[rateForm.paymentFrequency].replace("還", "")}）
-                        <br />🤗 如果您不確定確切的期數，建議使用此計算器，讓系統幫您精準計算！
+                        <br />🤗 點擊「計算到今日」可快速填入今日日期！
                       </p>
-                    </div>
-
-                    <div className="mt-2 flex items-center">
-                      <Input
-                        id="totalPeriods"
-                        type="number"
-                        min="0"
-                        value={rateForm.totalPeriods}
-                        onChange={(e) => handleFormChange("totalPeriods", e.target.value)}
-                        placeholder={`總共幾期（注意：單位為${frequencyLabels[rateForm.paymentFrequency].replace("還", "")}）`}
-                        className="flex-1"
-                      />
-                      <div className="ml-2 bg-yellow-100 text-yellow-800 text-xs px-2 py-1 rounded-md whitespace-nowrap">
-                        可直接填寫期數
-                      </div>
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
-                      <Label htmlFor="paymentAmount">每期應繳金額</Label>
-                      <Input
-                        id="paymentAmount"
-                        type="number"
-                        min="0"
-                        value={rateForm.paymentAmount}
-                        onChange={(e) => handleFormChange("paymentAmount", e.target.value)}
-                        placeholder={`每${frequencyLabels[rateForm.paymentFrequency]}繳納金額`}
-                        className="mt-1"
-                      />
-                    </div>
+                                      <div>
+                    <Label htmlFor="paymentAmount">每期應繳金額 <span className="text-red-500 ml-1">*</span></Label>
+                    <Input
+                      id="paymentAmount"
+                      type="number"
+                      min="0"
+                      value={rateForm.paymentAmount}
+                      onChange={(e) => handleFormChange("paymentAmount", e.target.value)}
+                      placeholder={`每${frequencyLabels[rateForm.paymentFrequency]}繳納金額`}
+                      className="mt-1"
+                    />
+                  </div>
                   </div>
                 </div>
 
@@ -728,12 +771,8 @@ const DebtRateCalculator = () => {
 
                       {/* 貸款類型利率參考 */}
                       <div className="mb-4 p-3 bg-white rounded-md border">
-                        <h5 className="font-medium text-blue-800 mb-2">常見貸款類型利率參考（年利率）</h5>
+                        <h5 className="font-medium text-blue-800 mb-2">市場利率參考（年利率）</h5>
                         <div className="grid grid-cols-2 gap-2 text-xs text-gray-700">
-                          <div className="flex justify-between">
-                            <span>信用卡循環利息：</span>
-                            <span className="font-medium text-red-600">5% - 15%</span>
-                          </div>
                           <div className="flex justify-between">
                             <span>信用貸款：</span>
                             <span className="font-medium text-orange-600">2% - 16%</span>
@@ -747,17 +786,10 @@ const DebtRateCalculator = () => {
                             <span className="font-medium text-blue-600">2% - 7%</span>
                           </div>
                           <div className="flex justify-between">
-                            <span>機車貸款：</span>
-                            <span className="font-medium text-purple-600">5% - 13%</span>
-                          </div>
-                          <div className="flex justify-between">
                             <span>民間借貸：</span>
                             <span className="font-medium text-red-700">10% - 30%</span>
                           </div>
                         </div>
-                        <p className="text-xs text-gray-500 mt-2">
-                          ⚠️ 以上為市場常見年利率範圍，實際利率依個人信用狀況而定
-                        </p>
                       </div>
 
                       {/* 計算歷程 */}
@@ -931,14 +963,14 @@ const DebtRateCalculator = () => {
                     </div>
 
                     <div>
-                      <Label htmlFor="remainingAmount">目前剩餘金額</Label>
+                      <Label htmlFor="remainingAmount">借款總金額 <span className="text-red-500 ml-1">*</span></Label>
                       <Input
                         id="remainingAmount"
                         type="number"
                         min="0"
                         value={saveForm.remainingAmount}
                         onChange={(e) => setSaveForm({ ...saveForm, remainingAmount: e.target.value })}
-                        placeholder="尚未償還的金額"
+                        placeholder="借款的總金額"
                         className="mt-1"
                       />
                     </div>
@@ -1020,7 +1052,7 @@ const DebtRateCalculator = () => {
                       <Label htmlFor="editCurrentStatus">目前還款狀況</Label>
                       <Select
                         value={saveForm.currentStatus}
-                        onChange={(e) => setSaveForm({ ...saveForm, currentStatus: e.target.value })}
+                        onValueChange={(value) => setSaveForm({ ...saveForm, currentStatus: value })}
                       >
                         <SelectTrigger className="mt-1">
                           <SelectValue />
@@ -1034,14 +1066,14 @@ const DebtRateCalculator = () => {
                     </div>
 
                     <div>
-                      <Label htmlFor="editRemainingAmount">目前剩餘金額</Label>
+                      <Label htmlFor="editRemainingAmount">借款總金額 <span className="text-red-500 ml-1">*</span></Label>
                       <Input
                         id="editRemainingAmount"
                         type="number"
                         min="0"
                         value={saveForm.remainingAmount}
                         onChange={(e) => setSaveForm({ ...saveForm, remainingAmount: e.target.value })}
-                        placeholder="尚未償還的金額"
+                        placeholder="借款的總金額"
                         className="mt-1"
                       />
                     </div>
@@ -1085,7 +1117,7 @@ const DebtRateCalculator = () => {
                         <th className="px-4 py-3 text-left font-medium text-gray-700">債務人</th>
                         <th className="px-4 py-3 text-left font-medium text-gray-700">債權人</th>
                         <th className="px-4 py-3 text-left font-medium text-gray-700">APR</th>
-                        <th className="px-4 py-3 text-left font-medium text-gray-700">剩餘金額</th>
+                        <th className="px-4 py-3 text-left font-medium text-gray-700">借款總金額</th>
                         <th className="px-4 py-3 text-left font-medium text-gray-700">狀況</th>
                         <th className="px-4 py-3 text-left font-medium text-gray-700">記錄時間</th>
                         <th className="px-4 py-3 text-left font-medium text-gray-700">操作</th>
